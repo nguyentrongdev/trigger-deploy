@@ -199,16 +199,16 @@ jobs:
       - name: 🚀 Deploy to Cloudflare Pages
         id: cloudflare
         uses: cloudflare/wrangler-action@v3
-        env:
-          DEPLOY_BRANCH: ${{ needs.validate-branch.outputs.branch_name }}
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
           wranglerVersion: '4'
           packageManager: npm
+          # wrangler-action runs commands without a shell, so "$VAR" is NOT expanded here.
+          # Use a ${{ }} expression; branch_name was validated against the real branch list.
           command: |
-            pages deploy dist --project-name=thieponline --branch="$DEPLOY_BRANCH" --commit-dirty=true
+            pages deploy dist --project-name=thieponline --branch=${{ needs.validate-branch.outputs.branch_name }} --commit-dirty=true
 
       # 8. Setup custom domain for the deployed branch: [branch name].[ROOT_DOMAIN]
       - name: 🌐 Configure Custom Domain
@@ -300,7 +300,10 @@ jobs:
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json")
 
-          if echo "$EXISTING_DNS" | grep -q "\"count\":0"; then
+          RECORD_ID=$(echo "$EXISTING_DNS" | jq -r '.result[0].id // empty')
+          RECORD_CONTENT=$(echo "$EXISTING_DNS" | jq -r '.result[0].content // empty')
+
+          if [ -z "$RECORD_ID" ]; then
             # Create new CNAME record
             curl -X POST \
               "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/dns_records" \
@@ -314,8 +317,17 @@ jobs:
                 \"proxied\": true
               }"
             echo "✅ DNS record created"
+          elif [ "$RECORD_CONTENT" != "$CF_PAGES_URL" ]; then
+            # Record points to another branch alias -> repoint it to this branch
+            echo "🔁 DNS record points to '$RECORD_CONTENT', updating to '$CF_PAGES_URL'"
+            curl -X PATCH \
+              "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID/dns_records/$RECORD_ID" \
+              -H "Authorization: Bearer $CF_API_TOKEN" \
+              -H "Content-Type: application/json" \
+              -d "{\"content\": \"$CF_PAGES_URL\", \"proxied\": true}"
+            echo "✅ DNS record updated"
           else
-            echo "✅ DNS record already exists"
+            echo "✅ DNS record already points to $CF_PAGES_URL"
           fi
 
       # 9. Output summary
