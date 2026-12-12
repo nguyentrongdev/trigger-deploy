@@ -243,13 +243,13 @@ jobs:
           echo "🌐 Setting up custom domain for branch '$BRANCH'"
           echo "📍 Domain: $CUSTOM_DOMAIN"
 
-          # Check if domain already exists
-          DOMAINS=$(curl -s -X GET \
-            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/pages/projects/$PROJECT_NAME/domains" \
+          # Check if domain already exists (query the single domain; the list endpoint is paginated)
+          DOMAIN_CHECK=$(curl -s -X GET \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/pages/projects/$PROJECT_NAME/domains/$CUSTOM_DOMAIN" \
             -H "Authorization: Bearer $CF_API_TOKEN" \
             -H "Content-Type: application/json")
 
-          if echo "$DOMAINS" | grep -q "\"$CUSTOM_DOMAIN\""; then
+          if echo "$DOMAIN_CHECK" | grep -q '"success"[[:space:]]*:[[:space:]]*true'; then
             echo "✅ Domain already configured"
             DOMAIN_CONFIGURED=true
           else
@@ -265,6 +265,10 @@ jobs:
             # Check if domain was added successfully
             if echo "$ADD_DOMAIN_RESPONSE" | grep -q '"success"[[:space:]]*:[[:space:]]*true'; then
               echo "✅ Custom domain added successfully"
+              DOMAIN_CONFIGURED=true
+            elif echo "$ADD_DOMAIN_RESPONSE" | grep -q '"code"[[:space:]]*:[[:space:]]*8000018'; then
+              # 8000018 = "You have already added this custom domain"
+              echo "✅ Domain already configured"
               DOMAIN_CONFIGURED=true
             else
               echo "❌ Failed to add custom domain"
